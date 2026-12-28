@@ -1,0 +1,61 @@
+name: List images
+on:
+  push:
+    paths: [.github/workflows/images.yml]
+permissions:
+  contents: write
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m venv /tmp/v && /tmp/v/bin/pip install pillow
+      - shell: /tmp/v/bin/python {0}
+        run: |
+          import re, io, html, urllib.request, os
+          from PIL import Image, ImageDraw
+          UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130 Safari/537.36"}
+          def get(u):
+              return urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=60).read()
+          os.makedirs("setup", exist_ok=True)
+          out = []
+          for page in ["work", "rockinrio", "cineark", "onna", "lisboabar"]:
+              s = html.unescape(get("https://flanelacriativa.com/" + page).decode("utf8", "replace"))
+              best, order = {}, []
+              for u in re.findall(r"https://cdn\.myportfolio\.com/[^\s\"'<>,)]+", s):
+                  m = re.search(r"/([0-9a-f-]{36})(?:_([^/?]*))?\.(?:png|jpe?g|gif|webp)", u, re.I)
+                  if not m:
+                      continue
+                  k, tail = m.group(1), m.group(2) or ""
+                  n = re.findall(r"\d+", tail)
+                  w = int(n[-1]) if n else 99999
+                  if k not in best:
+                      order.append(k)
+                  if k not in best or w > best[k][0]:
+                      best[k] = (w, u)
+              tiles = []
+              for i, k in enumerate(order):
+                  u = best[k][1]
+                  try:
+                      im = Image.open(io.BytesIO(get(u))).convert("RGB")
+                      size = im.size
+                      im.thumbnail((300, 220))
+                  except Exception as e:
+                      im, size = Image.new("RGB", (300, 220), "red"), str(e)
+                  tiles.append((i, im))
+                  out.append(f"{page} {i} {size} {u}")
+              rows = (len(tiles) + 4) // 5
+              sheet = Image.new("RGB", (1550, max(1, rows) * 245), "white")
+              d = ImageDraw.Draw(sheet)
+              for i, im in tiles:
+                  x, y = i % 5 * 310, i // 5 * 245
+                  sheet.paste(im, (x, y + 20))
+                  d.text((x + 4, y + 4), str(i), fill="black")
+              sheet.save(f"setup/{page}.jpg", quality=80)
+          open("setup/images.txt", "w").write("\n".join(out))
+      - run: |
+          git config user.name "Flanela Criativa"
+          git config user.email "actions@users.noreply.github.com"
+          git add setup
+          git commit -m "List images from the current site"
+          git push
